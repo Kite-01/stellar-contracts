@@ -3,7 +3,8 @@ extern crate std;
 use std::rc::Rc;
 
 use super::*;
-use kite_types::{Fee, SwapRoute};
+use kite_types::{Cctp, CctpLeg, Fee, SwapRoute};
+use soroban_sdk::{contract, contractimpl, Bytes};
 use soroban_sdk::{
     testutils::{Address as _, Events, MuxedAddress as _},
     token::StellarAssetClient,
@@ -84,6 +85,7 @@ fn setup() -> Setup {
         expires_at: 1_800_000_000,
         swap: SwapRoute::None,
         implementation: BytesN::from_array(&env, &[5; 32]),
+        cctp: CctpLeg::None,
     };
 
     let id = env.register(Kite, (Address::generate(&env), transfer.clone()));
@@ -292,4 +294,165 @@ fn only_the_factory_can_call() {
     assert!(s.kite.try_settle().is_err());
     assert!(s.kite.try_refund().is_err());
     assert_eq!(s.kite.get_status(), Status::Open);
+}
+
+#[contracttype]
+enum MockKey {
+    Fail,
+    Burned,
+    Hook,
+}
+
+#[contract]
+struct MockMessenger;
+
+#[contractimpl]
+impl MockMessenger {
+    pub fn set_fail(env: Env) {
+        env.storage().instance().set(&MockKey::Fail, &true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn deposit_for_burn(
+        env: Env,
+        caller: Address,
+        amount: i128,
+        _domain: u32,
+        _recipient: BytesN<32>,
+        token: Address,
+        _destination_caller: BytesN<32>,
+        _max_fee: i128,
+        _finality: u32,
+    ) {
+        let me = env.current_contract_address();
+        TokenClient::new(&env, &token).transfer_from(&me, &caller, &me, &amount);
+        env.storage().instance().set(&MockKey::Burned, &amount);
+        if env.storage().instance().has(&MockKey::Fail) {
+            panic!("burn failed");
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn deposit_for_burn_with_hook(
+        env: Env,
+        caller: Address,
+        amount: i128,
+        domain: u32,
+        recipient: BytesN<32>,
+        token: Address,
+        destination_caller: BytesN<32>,
+        max_fee: i128,
+        finality: u32,
+        hook: Bytes,
+    ) {
+        env.storage().instance().set(&MockKey::Hook, &hook);
+        Self::deposit_for_burn(
+            env,
+            caller,
+            amount,
+            domain,
+            recipient,
+            token,
+            destination_caller,
+            max_fee,
+            finality,
+        );
+    }
+
+    pub fn burned(env: Env) -> i128 {
+        env.storage().instance().get(&MockKey::Burned).unwrap_or(0)
+    }
+
+    pub fn hook(env: Env) -> Option<Bytes> {
+        env.storage().instance().get(&MockKey::Hook)
+    }
+}
+
+fn with_cctp(hook: &[u8], fail: bool) -> (Setup, MockMessengerClient<'static>) {
+    let mut s = setup();
+    let messenger = MockMessengerClient::new(&s.env, &s.env.register(MockMessenger, ()));
+    if fail {
+        messenger.set_fail();
+    }
+    s.transfer.amount_in = 1_005;
+    s.transfer.cctp = CctpLeg::Some(Cctp {
+        token_messenger: messenger.address.clone(),
+        destination_domain: 6,
+        mint_recipient: BytesN::from_array(&s.env, &[9; 32]),
+        destination_caller: BytesN::from_array(&s.env, &[0; 32]),
+        hook_data: Bytes::from_slice(&s.env, hook),
+        max_fee: 0,
+        min_finality: 2000,
+    });
+    s.kite = KiteClient::new(
+        &s.env,
+        &s.env
+            .register(Kite, (Address::generate(&s.env), s.transfer.clone())),
+    );
+    pay(&s, 1_005);
+    (s, messenger)
+}
+
+#[test]
+fn cctp_burns_the_net_amount_and_sends_the_dust() {
+    let (s, messenger) = with_cctp(&[], false);
+
+    s.kite.settle();
+    // events().all() only holds the last invocation's events
+    let burned = CctpBurned {
+        transfer_id: s.transfer.id.clone(),
+        destination_domain: 6,
+        mint_recipient: BytesN::from_array(&s.env, &[9; 32]),
+        amount: 970,
+        max_fee: 0,
+    };
+    assert!(s
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&s.kite.address)
+        .events()
+        .contains(&burned.to_xdr(&s.env, &s.kite.address)));
+    // 1_005 - 30 fees = 975: 970 burned, 5 of dust to the recipient
+    assert_eq!(messenger.burned(), 970);
+    assert_eq!(messenger.hook(), None);
+    assert_eq!(balance(&s, &s.transfer.settlement_recipient), 5);
+    assert_eq!(balance(&s, &s.transfer.fees.get_unchecked(0).recipient), 10);
+    assert_eq!(
+        TokenClient::new(&s.env, &s.usdc).balance(&s.kite.address),
+        0
+    );
+}
+
+#[test]
+fn cctp_burns_with_a_hook() {
+    let (s, messenger) = with_cctp(&[1, 2], false);
+
+    s.kite.settle();
+    assert_eq!(messenger.hook(), Some(Bytes::from_slice(&s.env, &[1, 2])));
+    assert_eq!(messenger.burned(), 970);
+}
+
+#[test]
+fn a_failed_burn_pays_the_recipient() {
+    let (s, messenger) = with_cctp(&[], true);
+
+    s.kite.settle();
+    let failed = CctpFailed {
+        transfer_id: s.transfer.id.clone(),
+    };
+    assert!(s
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&s.kite.address)
+        .events()
+        .contains(&failed.to_xdr(&s.env, &s.kite.address)));
+    assert_eq!(s.kite.get_status(), Status::Settled);
+    assert_eq!(messenger.burned(), 0);
+    assert_eq!(balance(&s, &s.transfer.settlement_recipient), 975);
+    assert_eq!(
+        TokenClient::new(&s.env, &s.usdc).allowance(&s.kite.address, &messenger.address),
+        0
+    );
 }

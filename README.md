@@ -15,7 +15,7 @@ A Kite server creates a transfer: who gets paid, in which token, the minimum to 
    - returns anything above `amount_in` to the refund address;
    - swaps exactly `amount_in` through Soroswap, only if the customer paid a different token from the settlement token;
    - pays each fee from the settlement token;
-   - sends the rest to the merchant.
+   - sends the rest to the merchant, or burns it through CCTP when the transfer has a `cctp` leg (see [CCTP payouts](#cctp-payouts)).
 4. **Refund**: `factory.refund(transfer, operator)` returns what the contract holds to the refund address. Before `expires_at` only an operator can call it. After it, anyone can, passing no operator, so a customer is never stuck waiting on a server.
 5. **Recover**: `factory.recover(operator, transfer, token, destination)` sends tokens left behind, such as a late payment or a refund that couldn't be delivered, to `destination` or the refund address.
 
@@ -77,16 +77,27 @@ pub struct Transfer {
     pub expires_at: u64,             // unix seconds
     pub swap: SwapRoute,             // None when pay_in == settlement_token
     pub implementation: BytesN<32>,  // kite Wasm hash this transfer runs
+    pub cctp: CctpLeg,               // None, or a CCTP V2 burn after fees
 }
 
 pub struct Fee { pub recipient: MuxedAddress, pub amount: i128 }
 pub struct Swap { pub router: Address, pub path: Vec<Address> } // pay_in, …, settlement_token
 pub enum SwapRoute { None, Some(Swap) }
+pub struct Cctp {
+    pub token_messenger: Address, pub destination_domain: u32,
+    pub mint_recipient: BytesN<32>, pub destination_caller: BytesN<32>,
+    pub hook_data: Bytes, pub max_fee: i128, pub min_finality: u32,
+}
+pub enum CctpLeg { None, Some(Cctp) }
 ```
 
-`SwapRoute` is `Option<Swap>` as an enum: soroban-sdk can't derive its test conversions for an `Option` of a struct inside a struct. In XDR it's `["None"]` or `["Some", {path, router}]`.
+`SwapRoute` and `CctpLeg` are `Option`s as enums: soroban-sdk can't derive its test conversions for an `Option` of a struct inside a struct. In XDR it's `["None"]` or `["Some", {path, router}]`.
 
-`validate()` checks: a non-zero id; positive `amount_in` and `min_amount_out`; at most 10 fees, each positive, their sum not overflowing nor above `min_amount_out`; and the route: `None` exactly when `pay_in == settlement_token`, otherwise a path of 2 to 4 (`MAX_PATH`) tokens from `pay_in` to `settlement_token`.
+`validate()` checks: a non-zero id; positive `amount_in` and `min_amount_out`; at most 10 fees, each positive, their sum not overflowing nor above `min_amount_out`; and the route: `None` exactly when `pay_in == settlement_token`, otherwise a path of 2 to 4 (`MAX_PATH`) tokens from `pay_in` to `settlement_token`. A `cctp` leg needs a `max_fee` of at least 0.
+
+### CCTP payouts
+
+With a `cctp` leg, `settle` approves Circle's TokenMessengerMinter and calls `deposit_for_burn` (`deposit_for_burn_with_hook` when `hook_data` isn't empty) for the net amount after fees. CCTP moves 6 decimals, so the burn is rounded down to a multiple of 10 stroops and the rest goes to `settlement_recipient`. If the burn fails, the approval is reset, the whole net amount goes to `settlement_recipient`, and `cctp_failed` is published: CCTP never fails a settlement. The server sets `mint_recipient` and `destination_caller`; for a payout to Stellar both must be the CctpForwarder.
 
 ### Swaps (Soroswap)
 
@@ -104,11 +115,13 @@ Every event's topics are `["kite", <name>]`, and its data is a map:
 | Event                | Contract | Data                                                                        |
 | -------------------- | -------- | --------------------------------------------------------------------------- |
 | `deployed`           | factory  | `transfer_id`, `address`, `implementation`                                  |
-| `settled`            | kite     | `transfer_id`, `amount_out`, `recipient`, `amount` (to the merchant)        |
+| `settled`            | kite     | `transfer_id`, `amount_out`, `recipient`, `amount` (net of fees)            |
 | `fee_paid`           | kite     | `transfer_id`, `index` (in `transfer.fees`), `recipient`, `amount`          |
 | `refunded`           | kite     | `transfer_id`, `token`, `refund_address`, `amount_refunded` (what was sent) |
 | `excess_refunded`    | kite     | `transfer_id`, `token`, `to`, `amount` (only when it was sent)              |
 | `recovered`          | kite     | `transfer_id`, `token`, `to`, `amount`                                      |
+| `cctp_burned`        | kite     | `transfer_id`, `destination_domain`, `mint_recipient`, `amount`, `max_fee`  |
+| `cctp_failed`        | kite     | `transfer_id`                                                               |
 | `implementation_set` | factory  | `implementation`                                                            |
 | `operator_granted`   | factory  | `operator`                                                                  |
 | `operator_revoked`   | factory  | `operator`                                                                  |
@@ -117,7 +130,7 @@ A deposit's events are published by the deposit contract, so their contract id i
 
 ### Errors
 
-`NotOperator` 1, `InvalidId` 2, `InvalidAmount` 3, `TooManyFees` 4, `InvalidFee` 5, `FeesExceedMinAmountOut` 6, `InvalidSwap` 7, `UnknownImplementation` 8, `NotOpen` 9, `InsufficientPayment` 10, `NothingToRefund` 11, `NotExpired` 12, `RecoveryNotAllowed` 13, `SlippageExceeded` 14, `NothingToRecover` 15.
+`NotOperator` 1, `InvalidId` 2, `InvalidAmount` 3, `TooManyFees` 4, `InvalidFee` 5, `FeesExceedMinAmountOut` 6, `InvalidSwap` 7, `UnknownImplementation` 8, `NotOpen` 9, `InsufficientPayment` 10, `NothingToRefund` 11, `NotExpired` 12, `RecoveryNotAllowed` 13, `SlippageExceeded` 14, `NothingToRecover` 15, `InvalidCctp` 16.
 
 ## Upgrades
 

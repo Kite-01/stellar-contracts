@@ -4,7 +4,7 @@
 
 extern crate std;
 
-use factory::{Fee, Swap, SwapRoute, Transfer};
+use factory::{CctpLeg, Fee, Swap, SwapRoute, Transfer};
 use soroban_sdk::{
     testutils::{Address as _, Ledger, MuxedAddress as _},
     token::{StellarAssetClient, TokenClient},
@@ -152,6 +152,7 @@ pub fn transfer(k: &Kite, pay_in: &Address, settlement: &Address, amount_in: i12
         expires_at: EXPIRES_AT,
         swap: SwapRoute::None,
         implementation: k.implementation.clone(),
+        cctp: CctpLeg::None,
     }
 }
 

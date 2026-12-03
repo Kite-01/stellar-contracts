@@ -1,11 +1,11 @@
 #![no_std]
 
-use kite_types::{Error, Status, Transfer, TTL_EXTEND_TO, TTL_THRESHOLD};
+use kite_types::{Cctp, Error, Status, Transfer, TTL_EXTEND_TO, TTL_THRESHOLD};
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contractevent, contractimpl, contracttype,
     token::TokenClient,
-    vec, Address, BytesN, Env, IntoVal, MuxedAddress, Symbol, Vec,
+    vec, Address, Bytes, BytesN, Env, IntoVal, MuxedAddress, Symbol, Val, Vec,
 };
 
 /// Soroswap's router (soroswap/core `contracts/router`, commit 6eade00).
@@ -22,6 +22,36 @@ pub trait Router {
     ) -> Vec<i128>;
 }
 
+/// Circle's CCTP V2 TokenMessengerMinter on Soroban.
+#[contractclient(name = "TokenMessengerClient")]
+pub trait TokenMessenger {
+    #[allow(clippy::too_many_arguments)]
+    fn deposit_for_burn(
+        env: Env,
+        caller: Address,
+        amount: i128,
+        destination_domain: u32,
+        mint_recipient: BytesN<32>,
+        burn_token: Address,
+        destination_caller: BytesN<32>,
+        max_fee: i128,
+        min_finality_threshold: u32,
+    ) -> Val;
+    #[allow(clippy::too_many_arguments)]
+    fn deposit_for_burn_with_hook(
+        env: Env,
+        caller: Address,
+        amount: i128,
+        destination_domain: u32,
+        mint_recipient: BytesN<32>,
+        burn_token: Address,
+        destination_caller: BytesN<32>,
+        max_fee: i128,
+        min_finality_threshold: u32,
+        hook_data: Bytes,
+    ) -> Val;
+}
+
 #[contracttype]
 enum DataKey {
     Factory,
@@ -35,6 +65,20 @@ pub struct Settled {
     pub amount_out: i128,
     pub recipient: MuxedAddress,
     pub amount: i128,
+}
+
+#[contractevent(topics = ["kite", "cctp_burned"])]
+pub struct CctpBurned {
+    pub transfer_id: BytesN<32>,
+    pub destination_domain: u32,
+    pub mint_recipient: BytesN<32>,
+    pub amount: i128,
+    pub max_fee: i128,
+}
+
+#[contractevent(topics = ["kite", "cctp_failed"])]
+pub struct CctpFailed {
+    pub transfer_id: BytesN<32>,
 }
 
 #[contractevent(topics = ["kite", "fee_paid"])]
@@ -139,6 +183,77 @@ fn swap(env: &Env, transfer: &Transfer) -> i128 {
     settlement.balance(&me) - before
 }
 
+// CCTP moves 6 decimals; the 7th (dust) stays with the recipient
+fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
+    let me = env.current_contract_address();
+    let burn = amount - amount % 10;
+    if burn <= 0 {
+        return false;
+    }
+
+    let usdc = TokenClient::new(env, &transfer.settlement_token);
+    usdc.approve(&me, &cctp.token_messenger, &burn, &env.ledger().sequence());
+
+    let messenger = TokenMessengerClient::new(env, &cctp.token_messenger);
+    let burned = if cctp.hook_data.is_empty() {
+        messenger
+            .try_deposit_for_burn(
+                &me,
+                &burn,
+                &cctp.destination_domain,
+                &cctp.mint_recipient,
+                &transfer.settlement_token,
+                &cctp.destination_caller,
+                &cctp.max_fee,
+                &cctp.min_finality,
+            )
+            .is_ok()
+    } else {
+        messenger
+            .try_deposit_for_burn_with_hook(
+                &me,
+                &burn,
+                &cctp.destination_domain,
+                &cctp.mint_recipient,
+                &transfer.settlement_token,
+                &cctp.destination_caller,
+                &cctp.max_fee,
+                &cctp.min_finality,
+                &cctp.hook_data,
+            )
+            .is_ok()
+    };
+
+    if !burned {
+        usdc.approve(&me, &cctp.token_messenger, &0, &env.ledger().sequence());
+        CctpFailed {
+            transfer_id: transfer.id.clone(),
+        }
+        .publish(env);
+        return false;
+    }
+
+    CctpBurned {
+        transfer_id: transfer.id.clone(),
+        destination_domain: cctp.destination_domain,
+        mint_recipient: cctp.mint_recipient.clone(),
+        amount: burn,
+        max_fee: cctp.max_fee,
+    }
+    .publish(env);
+
+    let dust = amount - burn;
+    if dust > 0 {
+        try_send(
+            env,
+            &transfer.settlement_token,
+            &transfer.settlement_recipient,
+            dust,
+        );
+    }
+    true
+}
+
 #[contractimpl]
 impl Kite {
     pub fn __constructor(env: Env, factory: Address, transfer: Transfer) {
@@ -193,13 +308,19 @@ impl Kite {
         }
 
         let amount = amount_out - transfer.total_fees();
-        settlement.transfer(&me, &transfer.settlement_recipient, &amount);
+        let recipient = match transfer.cctp() {
+            Some(cctp) if burn(&env, &transfer, &cctp, amount) => cctp.token_messenger.into(),
+            _ => {
+                settlement.transfer(&me, &transfer.settlement_recipient, &amount);
+                transfer.settlement_recipient.clone()
+            }
+        };
         set_status(&env, Status::Settled);
 
         Settled {
             transfer_id: transfer.id,
             amount_out,
-            recipient: transfer.settlement_recipient,
+            recipient,
             amount,
         }
         .publish(&env);

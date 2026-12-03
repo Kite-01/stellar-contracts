@@ -1,8 +1,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contractclient, contracterror, contracttype, xdr::ToXdr, Address, BytesN, Env, MuxedAddress,
-    Vec,
+    contractclient, contracterror, contracttype, xdr::ToXdr, Address, Bytes, BytesN, Env,
+    MuxedAddress, Vec,
 };
 
 pub const MAX_FEES: u32 = 10;
@@ -31,6 +31,7 @@ pub enum Error {
     RecoveryNotAllowed = 13,
     SlippageExceeded = 14,
     NothingToRecover = 15,
+    InvalidCctp = 16,
 }
 
 #[contracttype]
@@ -56,6 +57,29 @@ pub enum SwapRoute {
     Some(Swap),
 }
 
+/// A CCTP V2 burn of the net amount after fees. Both `mint_recipient` and
+/// `destination_caller` are set by the server; an empty `hook_data` burns without a hook.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Cctp {
+    pub token_messenger: Address,
+    pub destination_domain: u32,
+    pub mint_recipient: BytesN<32>,
+    pub destination_caller: BytesN<32>,
+    pub hook_data: Bytes,
+    pub max_fee: i128,
+    pub min_finality: u32,
+}
+
+/// `Option<Cctp>`, for the same reason as `SwapRoute`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum CctpLeg {
+    None,
+    Some(Cctp),
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Transfer {
@@ -70,6 +94,7 @@ pub struct Transfer {
     pub expires_at: u64,
     pub swap: SwapRoute,
     pub implementation: BytesN<32>,
+    pub cctp: CctpLeg,
 }
 
 #[contracttype]
@@ -89,6 +114,13 @@ impl Transfer {
         match &self.swap {
             SwapRoute::None => None,
             SwapRoute::Some(swap) => Some(swap.clone()),
+        }
+    }
+
+    pub fn cctp(&self) -> Option<Cctp> {
+        match &self.cctp {
+            CctpLeg::None => None,
+            CctpLeg::Some(cctp) => Some(cctp.clone()),
         }
     }
 
@@ -124,6 +156,10 @@ impl Transfer {
 
         if total > self.min_amount_out {
             return Err(Error::FeesExceedMinAmountOut);
+        }
+
+        if self.cctp().is_some_and(|c| c.max_fee < 0) {
+            return Err(Error::InvalidCctp);
         }
 
         match (self.swap(), self.needs_swap()) {
