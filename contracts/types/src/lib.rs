@@ -68,7 +68,7 @@ pub struct Cctp {
     pub destination_caller: BytesN<32>,
     pub hook_data: Bytes,
     pub max_fee: i128,
-    pub min_finality: u32,
+    pub min_finality_threshold: u32,
 }
 
 /// `Option<Cctp>`, for the same reason as `SwapRoute`.
@@ -158,7 +158,10 @@ impl Transfer {
             return Err(Error::FeesExceedMinAmountOut);
         }
 
-        if self.cctp().is_some_and(|c| c.max_fee < 0) {
+        if self
+            .cctp()
+            .is_some_and(|c| c.max_fee < 0 || c.max_fee >= self.min_amount_out - total)
+        {
             return Err(Error::InvalidCctp);
         }
 

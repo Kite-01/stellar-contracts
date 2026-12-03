@@ -73,6 +73,7 @@ pub struct CctpBurned {
     pub destination_domain: u32,
     pub mint_recipient: BytesN<32>,
     pub amount: i128,
+    pub dust: i128,
     pub max_fee: i128,
 }
 
@@ -205,7 +206,7 @@ fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
                 &transfer.settlement_token,
                 &cctp.destination_caller,
                 &cctp.max_fee,
-                &cctp.min_finality,
+                &cctp.min_finality_threshold,
             )
             .is_ok()
     } else {
@@ -218,7 +219,7 @@ fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
                 &transfer.settlement_token,
                 &cctp.destination_caller,
                 &cctp.max_fee,
-                &cctp.min_finality,
+                &cctp.min_finality_threshold,
                 &cctp.hook_data,
             )
             .is_ok()
@@ -233,16 +234,17 @@ fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
         return false;
     }
 
+    let dust = amount - burn;
     CctpBurned {
         transfer_id: transfer.id.clone(),
         destination_domain: cctp.destination_domain,
         mint_recipient: cctp.mint_recipient.clone(),
         amount: burn,
+        dust,
         max_fee: cctp.max_fee,
     }
     .publish(env);
 
-    let dust = amount - burn;
     if dust > 0 {
         try_send(
             env,

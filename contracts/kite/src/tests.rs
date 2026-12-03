@@ -382,7 +382,7 @@ fn with_cctp(hook: &[u8], fail: bool) -> (Setup, MockMessengerClient<'static>) {
         destination_caller: BytesN::from_array(&s.env, &[0; 32]),
         hook_data: Bytes::from_slice(&s.env, hook),
         max_fee: 0,
-        min_finality: 2000,
+        min_finality_threshold: 2000,
     });
     s.kite = KiteClient::new(
         &s.env,
@@ -404,6 +404,7 @@ fn cctp_burns_the_net_amount_and_sends_the_dust() {
         destination_domain: 6,
         mint_recipient: BytesN::from_array(&s.env, &[9; 32]),
         amount: 970,
+        dust: 5,
         max_fee: 0,
     };
     assert!(s
