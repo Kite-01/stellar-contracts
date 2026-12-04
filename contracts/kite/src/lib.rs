@@ -1,6 +1,6 @@
 #![no_std]
 
-use kite_types::{Cctp, Error, Status, Transfer, TTL_EXTEND_TO, TTL_THRESHOLD};
+use kite_types::{Error, Status, Transfer, CCTP, TTL_EXTEND_TO, TTL_THRESHOLD};
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contractevent, contractimpl, contracttype,
@@ -8,7 +8,6 @@ use soroban_sdk::{
     vec, Address, Bytes, BytesN, Env, IntoVal, MuxedAddress, Symbol, Val, Vec,
 };
 
-/// Soroswap's router (soroswap/core `contracts/router`, commit 6eade00).
 #[contractclient(name = "RouterClient")]
 pub trait Router {
     fn router_pair_for(env: Env, token_a: Address, token_b: Address) -> Address;
@@ -22,7 +21,6 @@ pub trait Router {
     ) -> Vec<i128>;
 }
 
-/// Circle's CCTP V2 TokenMessengerMinter on Soroban.
 #[contractclient(name = "TokenMessengerClient")]
 pub trait TokenMessenger {
     #[allow(clippy::too_many_arguments)]
@@ -37,6 +35,7 @@ pub trait TokenMessenger {
         max_fee: i128,
         min_finality_threshold: u32,
     ) -> Val;
+
     #[allow(clippy::too_many_arguments)]
     fn deposit_for_burn_with_hook(
         env: Env,
@@ -68,7 +67,7 @@ pub struct Settled {
 }
 
 #[contractevent(topics = ["kite", "cctp_burned"])]
-pub struct CctpBurned {
+pub struct CCTPBurned {
     pub transfer_id: BytesN<32>,
     pub destination_domain: u32,
     pub mint_recipient: BytesN<32>,
@@ -78,7 +77,7 @@ pub struct CctpBurned {
 }
 
 #[contractevent(topics = ["kite", "cctp_failed"])]
-pub struct CctpFailed {
+pub struct CCTPFailed {
     pub transfer_id: BytesN<32>,
 }
 
@@ -160,7 +159,6 @@ fn swap(env: &Env, transfer: &Transfer) -> i128 {
     let router = RouterClient::new(env, &route.router);
     let pair = router.router_pair_for(&route.path.get_unchecked(0), &route.path.get_unchecked(1));
 
-    // the router pulls exactly `amount_in` of `pay_in` from here into the first pair
     env.authorize_as_current_contract(vec![
         env,
         InvokerContractAuthEntry::Contract(SubContractInvocation {
@@ -184,8 +182,7 @@ fn swap(env: &Env, transfer: &Transfer) -> i128 {
     settlement.balance(&me) - before
 }
 
-// CCTP moves 6 decimals; the 7th (dust) stays with the recipient
-fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
+fn burn(env: &Env, transfer: &Transfer, cctp: &CCTP, amount: i128) -> bool {
     let me = env.current_contract_address();
     let burn = amount - amount % 10;
     if burn <= 0 {
@@ -227,15 +224,18 @@ fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
 
     if !burned {
         usdc.approve(&me, &cctp.token_messenger, &0, &env.ledger().sequence());
-        CctpFailed {
+
+        CCTPFailed {
             transfer_id: transfer.id.clone(),
         }
         .publish(env);
+
         return false;
     }
 
     let dust = amount - burn;
-    CctpBurned {
+
+    CCTPBurned {
         transfer_id: transfer.id.clone(),
         destination_domain: cctp.destination_domain,
         mint_recipient: cctp.mint_recipient.clone(),
@@ -253,6 +253,7 @@ fn burn(env: &Env, transfer: &Transfer, cctp: &Cctp, amount: i128) -> bool {
             dust,
         );
     }
+
     true
 }
 
@@ -317,6 +318,7 @@ impl Kite {
                 transfer.settlement_recipient.clone()
             }
         };
+
         set_status(&env, Status::Settled);
 
         Settled {
@@ -330,8 +332,6 @@ impl Kite {
         Ok(amount_out)
     }
 
-    /// Returns what the contract holds of `pay_in` to the refund address. A refund that can't be
-    /// delivered still closes the transfer; the amount stays here for `recover`.
     pub fn refund(env: Env) -> Result<i128, Error> {
         let (status, transfer) = enter(&env);
         if status != Status::Open {

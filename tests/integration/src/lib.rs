@@ -1,10 +1,9 @@
 #![cfg(not(target_family = "wasm"))]
-// the imported Soroswap clients take many arguments
 #![allow(clippy::too_many_arguments)]
 
 extern crate std;
 
-use factory::{CctpLeg, Fee, Swap, SwapRoute, Transfer};
+use factory::{CCTPLeg, Fee, Swap, SwapRoute, Transfer};
 use soroban_sdk::{
     testutils::{Address as _, Ledger, MuxedAddress as _},
     token::{StellarAssetClient, TokenClient},
@@ -20,14 +19,15 @@ pub mod kite {
     soroban_sdk::contractimport!(file = "../../target/wasm32v1-none/release/kite.wasm");
 }
 
-/// Soroswap as deployed on testnet (soroswap/core, commit 6eade00).
 pub mod soroswap {
     pub mod factory {
         soroban_sdk::contractimport!(file = "wasm/soroswap_factory.wasm");
     }
+
     pub mod router {
         soroban_sdk::contractimport!(file = "wasm/soroswap_router.wasm");
     }
+
     pub const PAIR: &[u8] = include_bytes!("../wasm/soroswap_pair.wasm");
 }
 
@@ -83,15 +83,16 @@ pub fn balance(env: &Env, token: &Address, of: &Address) -> i128 {
     TokenClient::new(env, token).balance(of)
 }
 
-/// A G account with no trustlines.
 pub fn untrusted(env: &Env) -> Address {
     let account = MuxedAddress::generate(env).address();
     let xdr::ScAddress::Account(account_id) = xdr::ScAddress::from(&account) else {
         unreachable!()
     };
+
     let key = Rc::new(xdr::LedgerKey::Account(xdr::LedgerKeyAccount {
         account_id: account_id.clone(),
     }));
+
     let entry = Rc::new(xdr::LedgerEntry {
         data: xdr::LedgerEntryData::Account(xdr::AccountEntry {
             account_id,
@@ -108,32 +109,36 @@ pub fn untrusted(env: &Env) -> Address {
         last_modified_ledger_seq: 0,
         ext: xdr::LedgerEntryExt::V0,
     });
+
     env.host().add_ledger_entry(&key, &entry, None).unwrap();
     account
 }
 
-/// A G account with a trustline on each of `tokens`.
 pub fn account(env: &Env, tokens: &[&Address]) -> Address {
     let account = untrusted(env);
     env.mock_all_auths();
+
     for token in tokens {
         StellarAssetClient::new(env, token).trust(&account);
     }
+
     env.set_auths(&[]);
     account
 }
 
-/// The customer pays with the token's own `transfer`, as a wallet does.
 pub fn pay(env: &Env, token: &Address, to: &Address, amount: i128) {
     let customer = account(env, &[token]);
     mint(env, token, &customer, amount);
+
     env.mock_all_auths();
+
     TokenClient::new(env, token).transfer(&customer, to, &amount);
     env.set_auths(&[]);
 }
 
 pub fn transfer(k: &Kite, pay_in: &Address, settlement: &Address, amount_in: i128) -> Transfer {
     let env = &k.env;
+
     Transfer {
         id: BytesN::from_array(env, &[7; 32]),
         pay_in: pay_in.clone(),
@@ -152,7 +157,7 @@ pub fn transfer(k: &Kite, pay_in: &Address, settlement: &Address, amount_in: i12
         expires_at: EXPIRES_AT,
         swap: SwapRoute::None,
         implementation: k.implementation.clone(),
-        cctp: CctpLeg::None,
+        cctp: CCTPLeg::None,
     }
 }
 
@@ -164,9 +169,9 @@ pub fn with_swap(mut t: Transfer, router: &Address, path: Vec<Address>) -> Trans
     t
 }
 
-/// Soroswap's factory, pairs and router, with liquidity on each `(a, b, amount_a, amount_b)`.
 pub fn soroswap(env: &Env, pools: &[(&Address, &Address, i128, i128)]) -> Address {
     env.mock_all_auths();
+
     let setter = Address::generate(env);
     let pair_hash = env.deployer().upload_contract_wasm(soroswap::PAIR);
     let factory = env.register(soroswap::factory::WASM, ());
@@ -182,6 +187,7 @@ pub fn soroswap(env: &Env, pools: &[(&Address, &Address, i128, i128)]) -> Addres
         StellarAssetClient::new(env, b).mint(&provider, amount_b);
         client.add_liquidity(a, b, amount_a, amount_b, &0, &0, &provider, &EXPIRES_AT);
     }
+
     env.set_auths(&[]);
     router
 }

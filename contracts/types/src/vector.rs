@@ -4,7 +4,7 @@ use super::*;
 use soroban_sdk::{testutils::Ledger, vec, xdr::ToXdr, Bytes};
 use std::string::String;
 
-// The server's src/shared/__tests__/kiteStellarContract.test.ts pins the same transfers.
+// the server's src/shared/__tests__/kiteStellarContract.test.ts pins the same transfers
 const FACTORY: &str = "CAEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQTD2L";
 const XLM: &str = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const USDC: &str = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
@@ -13,6 +13,7 @@ const SHOP: &str = "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR";
 const KITE: &str = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
 const MESSENGER: &str = "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP";
 const EXCHANGE: &str = "MDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HYAAAAAAETFQC2JNVQ";
+
 // sha256("Test SDF Network ; September 2015")
 const TESTNET: [u8; 32] = [
     0xce, 0xe0, 0x30, 0x2d, 0x59, 0x84, 0x4d, 0x32, 0xbd, 0xca, 0x91, 0x5c, 0x82, 0x03, 0xdd, 0x44,
@@ -62,10 +63,9 @@ fn transfer(env: &Env, swap: bool, cctp: bool) -> Transfer {
         },
         implementation: BytesN::from_array(env, &[5; 32]),
         cctp: if cctp {
-            // to Base (domain 6), straight to a 20-byte address left-padded to 32
             let mut recipient = [0; 32];
             recipient[12..].copy_from_slice(&[0xab; 20]);
-            CctpLeg::Some(Cctp {
+            CCTPLeg::Some(CCTP {
                 token_messenger: Address::from_str(env, MESSENGER),
                 destination_domain: 6,
                 mint_recipient: BytesN::from_array(env, &recipient),
@@ -75,7 +75,7 @@ fn transfer(env: &Env, swap: bool, cctp: bool) -> Transfer {
                 min_finality_threshold: 2000,
             })
         } else {
-            CctpLeg::None
+            CCTPLeg::None
         },
     }
 }
@@ -83,10 +83,12 @@ fn transfer(env: &Env, swap: bool, cctp: bool) -> Transfer {
 fn check(swap: bool, cctp: bool, xdr: &str, salt: &str, address: &str) {
     let env = Env::default();
     env.ledger().set_network_id(TESTNET);
+
     let t = transfer(&env, swap, cctp);
     t.validate().unwrap();
 
     assert_eq!(hex(&t.clone().to_xdr(&env)), xdr);
+
     let s = t.salt(&env);
     assert_eq!(hex(&Bytes::from(s.clone())), salt);
 
@@ -94,6 +96,7 @@ fn check(swap: bool, cctp: bool, xdr: &str, salt: &str, address: &str) {
         .deployer()
         .with_address(Address::from_str(&env, FACTORY), s)
         .deployed_address();
+
     assert_eq!(
         predicted.to_string(),
         Address::from_str(&env, address).to_string()
@@ -119,6 +122,7 @@ fn fixed_vector_with_cctp() {
 fn validate_rejects_bad_routes() {
     let env = Env::default();
     let mut t = transfer(&env, true, false);
+
     t.swap = SwapRoute::None;
     assert_eq!(t.validate(), Err(Error::InvalidSwap));
 
@@ -135,6 +139,7 @@ fn validate_rejects_bad_routes() {
             Address::from_str(&env, XLM),
         ],
     });
+
     assert_eq!(t.validate(), Err(Error::InvalidSwap));
 
     let mut t = transfer(&env, false, false);
@@ -147,11 +152,12 @@ fn validate_rejects_a_bad_cctp_fee() {
     let env = Env::default();
     for fee in [-1, 49_000_000] {
         let mut t = transfer(&env, false, true);
-        let CctpLeg::Some(mut c) = t.cctp.clone() else {
+        let CCTPLeg::Some(mut c) = t.cctp.clone() else {
             unreachable!()
         };
+
         c.max_fee = fee;
-        t.cctp = CctpLeg::Some(c);
-        assert_eq!(t.validate(), Err(Error::InvalidCctp));
+        t.cctp = CCTPLeg::Some(c);
+        assert_eq!(t.validate(), Err(Error::InvalidCCTP));
     }
 }

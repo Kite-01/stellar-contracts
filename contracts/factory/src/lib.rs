@@ -54,9 +54,11 @@ fn require_admin(env: &Env) {
 fn require_operator(env: &Env, operator: &Address) -> Result<(), Error> {
     operator.require_auth();
     extend(env);
+
     if !Factory::is_operator(env.clone(), operator.clone()) {
         return Err(Error::NotOperator);
     }
+
     Ok(())
 }
 
@@ -64,9 +66,11 @@ fn accept(env: &Env, implementation: &BytesN<32>) {
     env.storage()
         .instance()
         .set(&DataKey::Implementation, implementation);
+
     env.storage()
         .instance()
         .set(&DataKey::Accepted(implementation.clone()), &true);
+
     ImplementationSet {
         implementation: implementation.clone(),
     }
@@ -77,14 +81,13 @@ fn grant(env: &Env, operator: &Address) {
     env.storage()
         .instance()
         .set(&DataKey::Operator(operator.clone()), &true);
+
     OperatorGranted {
         operator: operator.clone(),
     }
     .publish(env);
 }
 
-// The transfer's deposit contract, deployed if it isn't yet and it holds at least `minimum`
-// of the pay-in token.
 fn deposit<'a>(
     env: &'a Env,
     transfer: &Transfer,
@@ -130,12 +133,14 @@ impl Factory {
         if let Some(operator) = operator {
             grant(&env, &operator);
         }
+
         accept(&env, &implementation);
         extend(&env);
     }
 
     pub fn predict_address(env: Env, transfer: Transfer) -> Result<Address, Error> {
         transfer.validate()?;
+
         if !Self::is_implementation(env.clone(), transfer.implementation.clone()) {
             return Err(Error::UnknownImplementation);
         }
@@ -169,16 +174,17 @@ impl Factory {
 
     pub fn settle(env: Env, operator: Address, transfer: Transfer) -> Result<i128, Error> {
         require_operator(&env, &operator)?;
+
         let kite = deposit(
             &env,
             &transfer,
             transfer.amount_in,
             Error::InsufficientPayment,
         )?;
+
         Ok(kite.settle())
     }
 
-    /// Before `expires_at` only an operator can refund; after it, anyone can, passing no operator.
     pub fn refund(env: Env, transfer: Transfer, operator: Option<Address>) -> Result<i128, Error> {
         match operator {
             Some(operator) => require_operator(&env, &operator)?,
@@ -187,6 +193,7 @@ impl Factory {
             }
             None => extend(&env),
         }
+
         Ok(deposit(&env, &transfer, 1, Error::NothingToRefund)?.refund())
     }
 
@@ -198,6 +205,7 @@ impl Factory {
         destination: Option<MuxedAddress>,
     ) -> Result<i128, Error> {
         require_operator(&env, &operator)?;
+
         let address = Self::predict_address(env.clone(), transfer.clone())?;
         if TokenClient::new(&env, &token).balance(&address) == 0 {
             return Err(Error::NothingToRecover);
@@ -207,8 +215,6 @@ impl Factory {
         Ok(kite.recover(&token, destination.unwrap_or(transfer.refund_address)))
     }
 
-    /// Accepts a newly uploaded `kite` and uses it for new transfers. Every version accepted
-    /// before stays accepted, so open transfers settle with the code they were created with.
     pub fn set_implementation(env: Env, implementation: BytesN<32>) {
         require_admin(&env);
         accept(&env, &implementation);
@@ -224,6 +230,7 @@ impl Factory {
         env.storage()
             .instance()
             .remove(&DataKey::Operator(operator.clone()));
+
         OperatorRevoked { operator }.publish(&env);
     }
 

@@ -31,7 +31,7 @@ pub enum Error {
     RecoveryNotAllowed = 13,
     SlippageExceeded = 14,
     NothingToRecover = 15,
-    InvalidCctp = 16,
+    InvalidCCTP = 16,
 }
 
 #[contracttype]
@@ -48,8 +48,6 @@ pub struct Swap {
     pub path: Vec<Address>,
 }
 
-/// `Option<Swap>` as an enum: soroban-sdk can't derive the test conversions for an
-/// `Option` of a struct inside a struct.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SwapRoute {
@@ -57,11 +55,9 @@ pub enum SwapRoute {
     Some(Swap),
 }
 
-/// A CCTP V2 burn of the net amount after fees. Both `mint_recipient` and
-/// `destination_caller` are set by the server; an empty `hook_data` burns without a hook.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Cctp {
+pub struct CCTP {
     pub token_messenger: Address,
     pub destination_domain: u32,
     pub mint_recipient: BytesN<32>,
@@ -71,13 +67,12 @@ pub struct Cctp {
     pub min_finality_threshold: u32,
 }
 
-/// `Option<Cctp>`, for the same reason as `SwapRoute`.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[allow(clippy::large_enum_variant)]
-pub enum CctpLeg {
+pub enum CCTPLeg {
     None,
-    Some(Cctp),
+    Some(CCTP),
 }
 
 #[contracttype]
@@ -94,7 +89,7 @@ pub struct Transfer {
     pub expires_at: u64,
     pub swap: SwapRoute,
     pub implementation: BytesN<32>,
-    pub cctp: CctpLeg,
+    pub cctp: CCTPLeg,
 }
 
 #[contracttype]
@@ -117,10 +112,10 @@ impl Transfer {
         }
     }
 
-    pub fn cctp(&self) -> Option<Cctp> {
+    pub fn cctp(&self) -> Option<CCTP> {
         match &self.cctp {
-            CctpLeg::None => None,
-            CctpLeg::Some(cctp) => Some(cctp.clone()),
+            CCTPLeg::None => None,
+            CCTPLeg::Some(cctp) => Some(cctp.clone()),
         }
     }
 
@@ -128,7 +123,6 @@ impl Transfer {
         self.fees.iter().map(|f| f.amount).sum()
     }
 
-    /// The deploy salt: sha256 of the transfer's `ScVal` XDR.
     pub fn salt(&self, env: &Env) -> BytesN<32> {
         env.crypto().sha256(&self.clone().to_xdr(env)).into()
     }
@@ -151,6 +145,7 @@ impl Transfer {
             if fee.amount <= 0 {
                 return Err(Error::InvalidFee);
             }
+
             total = total.checked_add(fee.amount).ok_or(Error::InvalidFee)?;
         }
 
@@ -162,7 +157,7 @@ impl Transfer {
             .cctp()
             .is_some_and(|c| c.max_fee < 0 || c.max_fee >= self.min_amount_out - total)
         {
-            return Err(Error::InvalidCctp);
+            return Err(Error::InvalidCCTP);
         }
 
         match (self.swap(), self.needs_swap()) {
