@@ -2,7 +2,7 @@
 
 The Stellar (Soroban) smart contracts behind [Kite](https://github.com/Kite-01/server), an open-source crypto payment processor. Each payment gets its own contract, at an address known before anyone pays. The contract receives the customer's tokens, swaps them through Soroswap if needed, pays fees and settles to the merchant, or refunds the customer.
 
-Written in Rust with soroban-sdk 29.0.1.
+Written in Rust with soroban-sdk 30.0.0.
 
 ## How it works
 
@@ -138,7 +138,7 @@ You need Rust through `rustup` (`rust-toolchain.toml` pins the version), the ste
 ./sh_scripts/build.sh             # stellar contract build, and each Wasm's hash
 ```
 
-soroban-sdk 29 only builds a contract Wasm through `stellar contract build`. The integration tests in `tests/integration` import the built `kite` and `factory`, use real SACs from the Soroban test environment, and Soroswap's testnet Wasm from `tests/integration/wasm/`.
+soroban-sdk 30 only builds a contract Wasm through `stellar contract build`. The integration tests in `tests/integration` import the built `kite` and `factory`, use real SACs from the Soroban test environment, and Soroswap's testnet Wasm from `tests/integration/wasm/`.
 
 ## Scripts
 

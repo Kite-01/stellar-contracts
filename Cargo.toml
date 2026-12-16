@@ -14,7 +14,7 @@ license = "MIT"
 repository = "https://github.com/Kite-01/stellar-contracts"
 
 [workspace.dependencies]
-soroban-sdk = "=29.0.1"
+soroban-sdk = "=30.0.0"
 kite-types = { package = "types", path = "contracts/types" }
 
 [profile.release]

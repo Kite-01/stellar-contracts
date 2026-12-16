@@ -20,7 +20,7 @@ KITE_FACTORY=<C…> ./sh_scripts/status.sh
 ```
 
 - Run one test with `./sh_scripts/test.sh unit <name>` or `./sh_scripts/test.sh integration <name>`.
-- soroban-sdk 29 refuses to build a contract Wasm outside `stellar contract build`. If the stellar CLI can't be installed, `SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 cargo build --target wasm32v1-none --release -p kite -p factory` builds Wasm good enough for the tests, but never deploy it.
+- soroban-sdk 30 refuses to build a contract Wasm outside `stellar contract build`. If the stellar CLI can't be installed, `SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 cargo build --target wasm32v1-none --release -p kite -p factory` builds Wasm good enough for the tests, but never deploy it.
 - `tests/integration` and clippy on it need `target/wasm32v1-none/release/{kite,factory}.wasm`; the scripts build them first.
 
 ## Layout
