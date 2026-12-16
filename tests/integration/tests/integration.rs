@@ -24,6 +24,7 @@ fn settle(k: &Kite, t: &Transfer) -> Result<i128, Error> {
         "settle",
         (k.operator.clone(), t.clone()).into_val(&k.env),
     );
+
     match k.factory.try_settle(&k.operator, t) {
         Ok(Ok(amount)) => Ok(amount),
         Err(Ok(error)) => Err(error),
@@ -34,6 +35,7 @@ fn settle(k: &Kite, t: &Transfer) -> Result<i128, Error> {
 fn refund(k: &Kite, t: &Transfer) -> Result<i128, Error> {
     let operator = Some(k.operator.clone());
     as_operator(k, "refund", (t.clone(), operator.clone()).into_val(&k.env));
+
     match k.factory.try_refund(t, &operator) {
         Ok(Ok(amount)) => Ok(amount),
         Err(Ok(error)) => Err(error),
@@ -48,6 +50,7 @@ fn recover(k: &Kite, t: &Transfer, token: &Address, to: &MuxedAddress) -> Result
         "recover",
         (k.operator.clone(), t.clone(), token.clone(), to.clone()).into_val(&k.env),
     );
+
     match k.factory.try_recover(&k.operator, t, token, &to) {
         Ok(Ok(amount)) => Ok(amount),
         Err(Ok(error)) => Err(error),
@@ -120,7 +123,7 @@ fn an_unpaid_transfer_fails_without_deploying() {
 fn a_same_token_transfer_never_touches_a_router() {
     let k = setup();
     let usdc = token(&k.env);
-    // no Soroswap anywhere; the route must not be followed
+
     let t = transfer(&k, &usdc, &usdc, 1_000);
     pay(&k.env, &usdc, &k.factory.predict_address(&t), 1_000);
 
@@ -138,6 +141,7 @@ fn settles_through_a_soroswap_swap() {
         &router,
         vec![&k.env, xlm.clone(), usdc.clone()],
     );
+
     let address = k.factory.predict_address(&t);
     pay(&k.env, &xlm, &address, 2_000);
 
@@ -168,6 +172,7 @@ fn settles_through_a_two_hop_swap() {
         &router,
         vec![&k.env, eurc.clone(), xlm.clone(), usdc.clone()],
     );
+
     pay(&k.env, &eurc, &k.factory.predict_address(&t), 2_000);
 
     let out = settle(&k, &t).unwrap();
@@ -184,12 +189,12 @@ fn a_swap_below_min_amount_out_fails_and_stays_open() {
     let (xlm, usdc) = (token(&k.env), token(&k.env));
     let router = soroswap(&k.env, &[(&xlm, &usdc, 10_000_000, 1_000_000)]);
 
-    // about 10 XLM per USDC: 2,000 XLM buys ~199 USDC, under the 1,000 floor
     let t = with_swap(
         transfer(&k, &xlm, &usdc, 2_000),
         &router,
         vec![&k.env, xlm.clone(), usdc.clone()],
     );
+
     let address = k.factory.predict_address(&t);
     pay(&k.env, &xlm, &address, 2_000);
 
@@ -198,11 +203,11 @@ fn a_swap_below_min_amount_out_fails_and_stays_open() {
         "settle",
         (k.operator.clone(), t.clone()).into_val(&k.env),
     );
+
     assert!(k.factory.try_settle(&k.operator, &t).is_err());
     assert!(!deployed(&k, &address));
     assert_eq!(balance(&k.env, &xlm, &address), 2_000);
 
-    // the transfer can still be refunded, in the token paid
     assert_eq!(refund(&k, &t), Ok(2_000));
     assert_eq!(balance(&k.env, &xlm, &t.refund_address.address()), 2_000);
 }
@@ -223,6 +228,7 @@ fn refunds_are_operator_only_until_expiry() {
         k.factory.try_refund(&t, &Some(stranger)),
         Err(Ok(Error::NotOperator))
     );
+
     k.env.set_auths(&[]);
 
     k.env.ledger().set_timestamp(EXPIRES_AT + 1);
@@ -260,7 +266,6 @@ fn payouts_without_a_trustline() {
     let k = setup();
     let usdc = token(&k.env);
 
-    // fee
     let mut t = transfer(&k, &usdc, &usdc, 1_000);
     t.fees.set(
         0,
@@ -269,6 +274,7 @@ fn payouts_without_a_trustline() {
             amount: 10,
         },
     );
+
     let address = k.factory.predict_address(&t);
     pay(&k.env, &usdc, &address, 1_000);
     as_operator(
@@ -276,6 +282,7 @@ fn payouts_without_a_trustline() {
         "settle",
         (k.operator.clone(), t.clone()).into_val(&k.env),
     );
+
     assert!(k.factory.try_settle(&k.operator, &t).is_err());
     assert_eq!(refund(&k, &t), Ok(1_000));
 
@@ -292,12 +299,13 @@ fn payouts_without_a_trustline() {
     );
     assert!(k.factory.try_settle(&k.operator, &t).is_err());
 
-    // refund: the transfer closes, and the payment waits for `recover`
     t.refund_address = untrusted(&k.env).into();
+
     let address = k.factory.predict_address(&t);
     pay(&k.env, &usdc, &address, 1_000);
     assert_eq!(refund(&k, &t), Ok(0));
     assert_eq!(status(&k, &address), Status::Refunded);
+
     let to = account(&k.env, &[&usdc]);
     assert_eq!(recover(&k, &t, &usdc, &to.clone().into()), Ok(1_000));
     assert_eq!(balance(&k.env, &usdc, &to), 1_000);
@@ -309,6 +317,7 @@ fn recover_refuses_own_tokens_while_open() {
     let (usdc, other) = (token(&k.env), token(&k.env));
     let t = transfer(&k, &usdc, &usdc, 1_000);
     let address = k.factory.predict_address(&t);
+
     pay(&k.env, &usdc, &address, 500);
     mint(&k.env, &other, &address, 7);
 
@@ -317,7 +326,6 @@ fn recover_refuses_own_tokens_while_open() {
     assert_eq!(recover(&k, &t, &other, &to), Ok(7));
     assert_eq!(status(&k, &address), Status::Open);
 
-    // after settling, a late payment comes back out
     pay(&k.env, &usdc, &address, 500);
     settle(&k, &t).unwrap();
     pay(&k.env, &usdc, &address, 30);
@@ -331,8 +339,8 @@ fn deploying_is_idempotent() {
     let t = transfer(&k, &usdc, &usdc, 1_000);
     let address = k.factory.predict_address(&t);
 
-    // recover deploys first, then settle reuses the contract
     mint(&k.env, &other, &address, 7);
+
     let to: MuxedAddress = account(&k.env, &[&other]).into();
     assert_eq!(recover(&k, &t, &other, &to), Ok(7));
     assert!(deployed(&k, &address));
@@ -347,6 +355,7 @@ fn an_upgrade_keeps_old_transfers_on_their_implementation() {
     let usdc = token(&k.env);
     let old = transfer(&k, &usdc, &usdc, 1_000);
     let old_address = k.factory.predict_address(&old);
+
     pay(&k.env, &usdc, &old_address, 1_000);
 
     let new = k.env.deployer().upload_contract_wasm(soroswap::PAIR);
@@ -366,11 +375,11 @@ fn an_upgrade_keeps_old_transfers_on_their_implementation() {
         Err(Ok(Error::UnknownImplementation))
     );
 
-    // the factory's own code can be replaced, keeping its storage
     let factory = k.env.deployer().upload_contract_wasm(factory::WASM);
     k.env.mock_all_auths();
     k.factory.upgrade(&factory);
     k.env.set_auths(&[]);
+
     assert_eq!(k.factory.admin(), k.admin);
     assert!(k.factory.is_operator(&k.operator));
 }
@@ -384,7 +393,6 @@ fn unauthorized_callers_are_refused() {
     pay(&k.env, &usdc, &address, 1_000);
     let stranger = Address::generate(&k.env);
 
-    // no signature at all
     assert!(k.factory.try_settle(&k.operator, &t).is_err());
     assert!(k.factory.try_refund(&t, &Some(k.operator.clone())).is_err());
     assert!(k.factory.try_set_implementation(&k.implementation).is_err());
@@ -393,30 +401,31 @@ fn unauthorized_callers_are_refused() {
     assert!(k.factory.try_set_admin(&stranger).is_err());
     assert!(k.factory.try_upgrade(&k.implementation).is_err());
 
-    // signed, but not an operator
     k.env.mock_all_auths();
     assert_eq!(
         k.factory.try_settle(&stranger, &t),
         Err(Ok(Error::NotOperator))
     );
+
     let to: MuxedAddress = stranger.clone().into();
     assert_eq!(
         k.factory.try_recover(&stranger, &t, &usdc, &Some(to)),
         Err(Ok(Error::NotOperator))
     );
+
     k.env.set_auths(&[]);
 
-    // the deposit contract only answers the factory
     let other = token(&k.env);
     mint(&k.env, &other, &address, 7);
+
     let to: MuxedAddress = account(&k.env, &[&other]).into();
     assert_eq!(recover(&k, &t, &other, &to), Ok(7));
+
     let kite = kite::Client::new(&k.env, &address);
     assert!(kite.try_settle().is_err());
     assert!(kite.try_refund().is_err());
     assert_eq!(kite.get_status(), Status::Open);
 
-    // a revoked operator
     k.env.mock_all_auths();
     k.factory.revoke_operator(&k.operator);
     k.env.set_auths(&[]);
