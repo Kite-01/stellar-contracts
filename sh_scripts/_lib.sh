@@ -25,15 +25,20 @@ die() {
   exit 1
 }
 
+case "$NETWORK" in
+testnet) ;;
+mainnet)
+  export STELLAR_RPC_URL="${STELLAR_RPC_URL:-https://mainnet.sorobanrpc.com}"
+  export STELLAR_NETWORK_PASSPHRASE="${STELLAR_NETWORK_PASSPHRASE:-Public Global Stellar Network ; September 2015}"
+  ;;
+*) die "unknown STELLAR_NETWORK=$NETWORK: use testnet or mainnet" ;;
+esac
+
 need() {
   local cmd
   for cmd in "$@"; do
     command -v "$cmd" >/dev/null 2>&1 || die "$cmd is not installed (see ./sh_scripts/setup.sh)"
   done
-}
-
-need_testnet() {
-  [[ "$NETWORK" == testnet ]] || die "only testnet is supported for now (STELLAR_NETWORK=$NETWORK)"
 }
 
 need_signer() {

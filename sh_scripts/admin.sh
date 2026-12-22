@@ -9,7 +9,6 @@
 
 source "$(dirname "$0")/_lib.sh"
 need stellar jq
-need_testnet
 
 command="${1:-}"
 arg="${2:-}"

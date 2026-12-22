@@ -157,13 +157,15 @@ soroban-sdk 30 only builds a contract Wasm through `stellar contract build`. The
 
 Everything in `sh_scripts/` runs from any directory and shares `_lib.sh`.
 
-| Variable             | Meaning                                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `STELLAR_NETWORK`    | `testnet`, the default and the only network the scripts send to.                           |
-| `STELLAR_ACCOUNT`    | The signer: a key name in the stellar CLI's keychain (`stellar keys`).                     |
-| `STELLAR_SECRET_KEY` | A secret key to sign with instead, read from the environment, never put on a command line. |
-| `KITE_FACTORY`       | The factory, for `admin.sh` and `status.sh`. Defaults to the one in `deployments/`.        |
-| `YES=1`              | Skip the confirmation prompt.                                                              |
+| Variable                    | Meaning                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `STELLAR_NETWORK`           | `testnet` (default) or `mainnet`.                                                          |
+| `STELLAR_ACCOUNT`           | The signer: a key name in the stellar CLI's keychain (`stellar keys`).                     |
+| `STELLAR_SECRET_KEY`        | A secret key to sign with instead, read from the environment, never put on a command line. |
+| `STELLAR_RPC_URL`           | Mainnet RPC, `https://mainnet.sorobanrpc.com` unless set. Testnet uses the CLI default.    |
+| `STELLAR_NETWORK_PASSPHRASE`| Mainnet passphrase unless set; testnet uses the CLI default.                               |
+| `KITE_FACTORY`              | The factory, for `admin.sh` and `status.sh`. Defaults to the one in `deployments/`.        |
+| `YES=1`                     | Skip the confirmation prompt.                                                              |
 
 | Script                                               | What it does                                                                                               |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -176,7 +178,8 @@ Everything in `sh_scripts/` runs from any directory and shares `_lib.sh`.
 | `admin.sh <command> <arg>`                           | `set-implementation`, `grant-operator`, `revoke-operator`, `set-admin`, `upgrade`.                         |
 | `status.sh [operator…]`                              | Reads the factory: admin, implementation, whether your build matches, whether each address is an operator. |
 
-The scripts that send record what they did in `deployments/stellar-testnet.json`. `status.sh` sends nothing.
+The scripts that send record what they did in `deployments/stellar-$STELLAR_NETWORK.json` (they are
+gitignored). `status.sh` sends nothing.
 
 ### Deploying on testnet
 
@@ -188,6 +191,35 @@ The scripts that send record what they did in `deployments/stellar-testnet.json`
 6. **Fund the operator** with Friendbot: it pays the fees of every transfer.
 
 Testnet is reset every few months, which removes every contract on it. Deploy again after a reset.
+
+### Deploying on mainnet
+
+Mainnet costs real XLM, there is no Friendbot, and `_lib.sh` has no default key: every command needs
+`STELLAR_NETWORK=mainnet` and a funded `STELLAR_ACCOUNT`. Expect roughly **44–46 XLM** for the first
+deployment, almost all of it prepaid rent: ~21.5 XLM to upload `kite`, ~21.1 XLM to upload `factory`
+and ~2 XLM to deploy the factory instance. Every settled transfer also deploys its own `kite`
+instance, whose 120-day minimum rent (a few XLM per transfer) the operator pays, so keep the
+operator funded well beyond the deployment cost.
+
+1. **A deployer**: create a key and send it ~50 XLM from an exchange or another wallet.
+   `stellar keys generate kite-deployer`, then `stellar keys address kite-deployer`
+   shows where to send it. Never commit keys.
+2. **The operator**: the same `KITE_OPERATOR_MNEMONIC` key as on testnet (the SEP-5 path
+   `m/44'/148'/0'` is the same on every network). `stellar keys add kite-operator --seed-phrase`
+   imports it; `stellar keys address kite-operator` prints its `G…` address. Fund it with XLM too:
+   the operator pays transfer fees and new deposit rent.
+3. **Upload `kite`**:
+   `STELLAR_NETWORK=mainnet STELLAR_ACCOUNT=kite-deployer ./sh_scripts/upload-kite.sh`. It asks for
+   confirmation and prints the hash.
+4. **Deploy the factory**:
+   `STELLAR_NETWORK=mainnet STELLAR_ACCOUNT=kite-deployer ADMIN=<admin G…> OPERATOR=<operator G…> IMPLEMENTATION=<hash> ./sh_scripts/deploy-factory.sh`.
+   Use an admin the server never holds. Results go to `deployments/stellar-mainnet.json`.
+5. **Check it**: `STELLAR_NETWORK=mainnet ./sh_scripts/status.sh <operator G…>`.
+6. **Configure the server**: add the `stellar:pubnet` chain with `kiteFactoryAddress` set to the
+   factory's `C…`. The server refuses a factory where its operator isn't one.
+
+`STELLAR_RPC_URL` and `STELLAR_NETWORK_PASSPHRASE` can override the mainnet defaults if you use a
+different RPC. Pass `YES=1` to skip prompts in non-interactive runs.
 
 ## CI
 

@@ -7,7 +7,6 @@
 
 source "$(dirname "$0")/_lib.sh"
 need stellar jq
-need_testnet
 need_signer
 
 admin="${ADMIN:?ADMIN is required}"
